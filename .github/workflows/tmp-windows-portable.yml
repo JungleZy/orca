@@ -53,7 +53,7 @@ jobs:
 
       - name: Run focused RightSidebar and roster checks
         shell: bash
-        run: pnpm exec vitest run --config config/vitest.config.ts src/renderer/src/components/right-sidebar/activity-bar/right-sidebar-default-activity-items.test.ts src/renderer/src/components/bots/sidebar/rows/BotRowChatInfoPopover.test.tsx src/renderer/src/components/bots/sidebar/rows/BotSidebarEntry.expansion.test.tsx src/renderer/src/components/bots/sidebar/rows/BotSidebarEntry.expansion.test.tsx src/shared/bots/sidebar/bot-sidebar-entries.test.ts src/shared/bots/groups/bot-group-roster.test.ts
+        run: pnpm exec vitest run --config config/vitest.config.ts src/renderer/src/components/right-sidebar/activity-bar/right-sidebar-default-activity-items.test.ts src/renderer/src/components/bots/sidebar/rows/BotRowChatInfoPopover.test.tsx src/renderer/src/components/bots/sidebar/rows/BotSidebarEntry.expansion.test.tsx src/shared/bots/sidebar/bot-sidebar-entries.test.ts src/shared/bots/groups/bot-group-roster.test.ts
 
       - name: Prepare Windows Electron native runtime
         uses: ./.github/actions/prepare-native-runtime
