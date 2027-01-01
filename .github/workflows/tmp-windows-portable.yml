@@ -68,7 +68,10 @@ jobs:
         shell: bash
         env:
           ORCA_CI_MAIN_SOURCEMAPS: '0'
-        run: pnpm run build:release
+        run: |
+          pnpm run build:release:host
+          pnpm run build:release:javascript
+          node config/scripts/build/mobile-web-app/build-mobile-web-app-bundle.mjs
 
       - name: Package unsigned Windows x64 portable directory
         shell: pwsh
