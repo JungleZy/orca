@@ -17,7 +17,7 @@ permissions:
   actions: write
 
 concurrency:
-  group: tmp-windows-portable-\${{ inputs.source_sha }}
+  group: tmp-windows-portable-${{ inputs.source_sha }}
   cancel-in-progress: false
 
 jobs:
@@ -28,7 +28,7 @@ jobs:
       ORCA_BACKGROUND_LAUNCH: '1'
       NODE_OPTIONS: --max-old-space-size=4096
       ORCA_WIN_ADHOC: '1'
-      ORCA_ADHOC_BUILD_VERSION: \${{ inputs.version }}
+      ORCA_ADHOC_BUILD_VERSION: ${{ inputs.version }}
       ORCA_WINDOWS_SIGNING_PROVIDER: unsigned
       ORCA_RELEASE_JAVASCRIPT_BUILD_IDENTITY: dev
       ELECTRON_BUILDER_COMPRESSION_LEVEL: '1'
@@ -37,7 +37,7 @@ jobs:
       - name: Checkout requested commit
         uses: actions/checkout@v6
         with:
-          ref: \${{ inputs.source_sha }}
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
 
       - name: Install Node dependencies and prepare Electron native modules
@@ -55,7 +55,7 @@ jobs:
         uses: ./.github/actions/prepare-native-runtime
         with:
           native-runtime: electron
-          node-version: \${{ steps.deps.outputs.node-version }}
+          node-version: ${{ steps.deps.outputs.node-version }}
           persist-native-cache: 'false'
 
       - name: Prepare Windows packaging helpers
@@ -98,7 +98,7 @@ jobs:
             Write-Host ("Verified {0} ({1} bytes)" -f $relative, $info.Length)
           }
 
-          $zip = Join-Path $env:GITHUB_WORKSPACE ("dist\orca-windows-{0}-x64.zip" -f '\${{ inputs.version }}')
+          $zip = Join-Path $env:GITHUB_WORKSPACE ("dist\orca-windows-{0}-x64.zip" -f '${{ inputs.version }}')
           if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
           Compress-Archive -Path $root -DestinationPath $zip -CompressionLevel Optimal
           $info = Get-Item -LiteralPath $zip
@@ -282,8 +282,8 @@ jobs:
       - name: Upload Windows portable ZIP artifact
         uses: actions/upload-artifact@v7
         with:
-          name: orca-windows-portable-\${{ inputs.version }}-x64
-          path: dist/orca-windows-\${{ inputs.version }}-x64.zip
+          name: orca-windows-portable-${{ inputs.version }}-x64
+          path: dist/orca-windows-${{ inputs.version }}-x64.zip
           if-no-files-found: error
           retention-days: 3
           compression-level: 0
