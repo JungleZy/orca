@@ -1,0 +1,289 @@
+name: Temporary Windows Portable ZIP Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact commit to build
+        required: true
+        type: string
+      version:
+        description: Version embedded in the artifact name and app metadata
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: tmp-windows-portable-\${{ inputs.source_sha }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      NODE_OPTIONS: --max-old-space-size=4096
+      ORCA_WIN_ADHOC: '1'
+      ORCA_ADHOC_BUILD_VERSION: \${{ inputs.version }}
+      ORCA_WINDOWS_SIGNING_PROVIDER: unsigned
+      ORCA_RELEASE_JAVASCRIPT_BUILD_IDENTITY: dev
+      ELECTRON_BUILDER_COMPRESSION_LEVEL: '1'
+
+    steps:
+      - name: Checkout requested commit
+        uses: actions/checkout@v6
+        with:
+          ref: \${{ inputs.source_sha }}
+          persist-credentials: false
+
+      - name: Install Node dependencies and prepare Electron native modules
+        id: deps
+        uses: ./.github/actions/install-node-dependencies
+        with:
+          defer-workspace-build: 'true'
+          persist-native-cache: 'false'
+
+      - name: Build internal packages
+        shell: bash
+        run: pnpm run build:packages
+
+      - name: Prepare Windows Electron native runtime
+        uses: ./.github/actions/prepare-native-runtime
+        with:
+          native-runtime: electron
+          node-version: \${{ steps.deps.outputs.node-version }}
+          persist-native-cache: 'false'
+
+      - name: Prepare Windows packaging helpers
+        uses: ./.github/actions/prepare-dev-windows-rust
+
+      - name: Install mobile dependencies
+        uses: ./.github/actions/install-mobile-dependencies
+
+      - name: Build release inputs
+        shell: bash
+        env:
+          ORCA_CI_MAIN_SOURCEMAPS: '0'
+        run: pnpm run build:release
+
+      - name: Package unsigned Windows x64 portable directory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
+          if ($LASTEXITCODE -ne 0) { throw "Electron native runtime preparation failed with exit $LASTEXITCODE" }
+          pnpm exec electron-builder --config config/electron-builder.config.cjs --win dir --x64 --publish never
+          if ($LASTEXITCODE -ne 0) { throw "electron-builder Windows dir target failed with exit $LASTEXITCODE" }
+
+          $root = Join-Path $env:GITHUB_WORKSPACE 'dist\win-unpacked'
+          $required = @(
+            'Orca.exe',
+            'resources\app.asar',
+            'resources\bin\orca.exe',
+            'resources\bin\orca-agent-hook.exe',
+            'resources\bin\orca-terminal-host.exe',
+            'resources\app.asar.unpacked\out\cli\index.js'
+          )
+          foreach ($relative in $required) {
+            $path = Join-Path $root $relative
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Missing required packaged payload: $relative"
+            }
+            $info = Get-Item -LiteralPath $path
+            if ($info.Length -le 0) { throw "Packaged payload is empty: $relative" }
+            Write-Host ("Verified {0} ({1} bytes)" -f $relative, $info.Length)
+          }
+
+          $zip = Join-Path $env:GITHUB_WORKSPACE ("dist\orca-windows-{0}-x64.zip" -f '\${{ inputs.version }}')
+          if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+          Compress-Archive -Path $root -DestinationPath $zip -CompressionLevel Optimal
+          $info = Get-Item -LiteralPath $zip
+          if ($info.Length -le 0) { throw "ZIP is empty: $zip" }
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host ("Created {0} ({1} bytes, SHA-256 {2})" -f $info.FullName, $info.Length, $hash)
+          "ZIP_PATH=$zip" >> $env:GITHUB_ENV
+          "ZIP_SHA256=$hash" >> $env:GITHUB_ENV
+          "ZIP_SIZE=$($info.Length)" >> $env:GITHUB_ENV
+
+      - name: Report unsigned payload
+        if: always()
+        shell: pwsh
+        run: |
+          $script = 'config/scripts/desktop-distribution/windows/verify-windows-payload-signatures.mjs'
+          $root = 'dist/win-unpacked'
+          if ((Test-Path -LiteralPath $script) -and (Test-Path -LiteralPath $root)) {
+            node $script $root --mode advisory
+          }
+          exit 0
+
+      - name: Extract ZIP and smoke packaged CLI and PTY/native helpers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $extract = Join-Path $env:RUNNER_TEMP 'orca-portable-extract'
+          if (Test-Path -LiteralPath $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
+          New-Item -ItemType Directory -Path $extract | Out-Null
+          Expand-Archive -LiteralPath $env:ZIP_PATH -DestinationPath $extract -Force
+          $root = Join-Path $extract 'win-unpacked'
+          if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+            throw "ZIP did not contain the expected win-unpacked root"
+          }
+
+          $required = @(
+            'Orca.exe',
+            'resources\app.asar',
+            'resources\bin\orca.exe',
+            'resources\bin\orca-agent-hook.exe',
+            'resources\bin\orca-terminal-host.exe',
+            'resources\app.asar.unpacked\out\cli\index.js'
+          )
+          foreach ($relative in $required) {
+            $path = Join-Path $root $relative
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Missing required extracted payload: $relative"
+            }
+          }
+
+          $userData = Join-Path $env:RUNNER_TEMP 'orca-portable-smoke-user'
+          if (Test-Path -LiteralPath $userData) { Remove-Item -LiteralPath $userData -Recurse -Force }
+          New-Item -ItemType Directory -Path $userData | Out-Null
+          $env:ORCA_USER_DATA_PATH = $userData
+
+          $cli = Join-Path $root 'resources\bin\orca.exe'
+          $versionOutput = (& $cli --version 2>&1 | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($versionOutput)) {
+            throw "Packaged CLI --version failed with exit $LASTEXITCODE: $versionOutput"
+          }
+          Write-Host "Packaged CLI --version: $versionOutput"
+
+          $terminalHost = Join-Path $root 'resources\bin\orca-terminal-host.exe'
+          $hostVersion = (& $terminalHost --version 2>&1 | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($hostVersion)) {
+            throw "Packaged terminal host --version failed with exit $LASTEXITCODE: $hostVersion"
+          }
+          Write-Host "Packaged terminal host --version: $hostVersion"
+
+          $ptySmoke = @'
+          const { spawn } = require('node:child_process')
+          const hostPath = process.argv[2]
+          const child = spawn(hostPath, ['--pty-bridge'], {
+            stdio: ['pipe', 'pipe', 'pipe'],
+            windowsHide: true
+          })
+          let buffer = Buffer.alloc(0)
+          let stderr = ''
+          const output = []
+          const pending = new Map()
+          child.stderr.on('data', (chunk) => { stderr += chunk.toString() })
+          child.stdout.on('data', (chunk) => {
+            buffer = Buffer.concat([buffer, chunk])
+            while (buffer.length >= 5) {
+              const length = buffer.readUInt32BE(0)
+              if (buffer.length < 5 + length) return
+              const kind = buffer[4]
+              const payload = buffer.subarray(5, 5 + length)
+              buffer = buffer.subarray(5 + length)
+              if (kind === 0x81) {
+                const message = JSON.parse(payload.toString('utf8'))
+                const resolver = pending.get(message.id)
+                if (resolver) {
+                  pending.delete(message.id)
+                  resolver(message)
+                }
+              } else if (kind === 0x82 && payload.length >= 8) {
+                output.push(payload.subarray(8).toString('utf8'))
+              }
+            }
+          })
+          function request(id, command) {
+            return new Promise((resolve, reject) => {
+              const timer = setTimeout(() => {
+                pending.delete(id)
+                reject(new Error('Timed out waiting for PTY reply ' + id))
+              }, 15000)
+              pending.set(id, (message) => {
+                clearTimeout(timer)
+                resolve(message)
+              })
+              const payload = Buffer.from(JSON.stringify({ id, ...command }), 'utf8')
+              const frame = Buffer.alloc(5 + payload.length)
+              frame.writeUInt32BE(payload.length, 0)
+              frame[4] = 0x01
+              payload.copy(frame, 5)
+              child.stdin.write(frame)
+            })
+          }
+          function waitForExit() {
+            return new Promise((resolve, reject) => {
+              const timer = setTimeout(() => {
+                child.kill()
+                reject(new Error('PTY host did not exit after stdin close'))
+              }, 15000)
+              child.once('exit', (code, signal) => {
+                clearTimeout(timer)
+                resolve({ code, signal })
+              })
+            })
+          }
+          async function main() {
+            const ping = await request(1, { op: 'ping' })
+            if (!ping.ok || !ping.payload || ping.payload.pong !== true) {
+              throw new Error('PTY host ping failed: ' + JSON.stringify(ping))
+            }
+            const spawned = await request(2, {
+              op: 'spawn',
+              ptyId: 0,
+              file: 'cmd.exe',
+              args: ['/d', '/c', 'echo ORCA_PTY_SMOKE'],
+              cwd: null,
+              env: null,
+              cols: 80,
+              rows: 25
+            })
+            if (!spawned.ok || !spawned.payload || !spawned.payload.ptyId) {
+              throw new Error('PTY spawn failed: ' + JSON.stringify(spawned))
+            }
+            const deadline = Date.now() + 15000
+            while (Date.now() < deadline && !output.join('').includes('ORCA_PTY_SMOKE')) {
+              await new Promise((resolve) => setTimeout(resolve, 50))
+            }
+            if (!output.join('').includes('ORCA_PTY_SMOKE')) {
+              throw new Error('PTY output missing marker. stderr=' + stderr + ' output=' + output.join(''))
+            }
+            const disposed = await request(3, {
+              op: 'dispose',
+              ptyId: spawned.payload.ptyId
+            })
+            if (!disposed.ok) {
+              throw new Error('PTY dispose failed: ' + JSON.stringify(disposed))
+            }
+            child.stdin.end()
+            const exited = await waitForExit()
+            if (exited.code !== 0) {
+              throw new Error('PTY host exited with code=' + exited.code + ' signal=' + exited.signal)
+            }
+            console.log('PTY/native smoke passed: ' + output.join('').trim())
+          }
+          main().catch((error) => {
+            console.error(error.stack || error)
+            child.kill()
+            process.exit(1)
+          })
+          '@
+          $scriptPath = Join-Path $env:RUNNER_TEMP 'orca-pty-smoke.cjs'
+          Set-Content -LiteralPath $scriptPath -Value $ptySmoke -Encoding utf8
+          node $scriptPath $terminalHost
+          if ($LASTEXITCODE -ne 0) { throw "Packaged PTY/native smoke failed with exit $LASTEXITCODE" }
+
+      - name: Upload Windows portable ZIP artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: orca-windows-portable-\${{ inputs.version }}-x64
+          path: dist/orca-windows-\${{ inputs.version }}-x64.zip
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
