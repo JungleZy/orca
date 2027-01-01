@@ -164,14 +164,14 @@ jobs:
           $cli = Join-Path $root 'resources\bin\orca.exe'
           $versionOutput = (& $cli --version 2>&1 | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($versionOutput)) {
-            throw "Packaged CLI --version failed with exit $LASTEXITCODE: $versionOutput"
+            throw "Packaged CLI --version failed with exit $($LASTEXITCODE): $versionOutput"
           }
           Write-Host "Packaged CLI --version: $versionOutput"
 
           $terminalHost = Join-Path $root 'resources\bin\orca-terminal-host.exe'
           $hostVersion = (& $terminalHost --version 2>&1 | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($hostVersion)) {
-            throw "Packaged terminal host --version failed with exit $LASTEXITCODE: $hostVersion"
+            throw "Packaged terminal host --version failed with exit $($LASTEXITCODE): $hostVersion"
           }
           Write-Host "Packaged terminal host --version: $hostVersion"
 
