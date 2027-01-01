@@ -69,7 +69,9 @@ jobs:
         env:
           ORCA_CI_MAIN_SOURCEMAPS: '0'
         run: |
-          pnpm run build:release:host
+          pnpm run build:wsl-guest
+          pnpm run build:native
+          pnpm run verify:computer-native
           pnpm run build:release:javascript
           node config/scripts/build/mobile-web-app/build-mobile-web-app-bundle.mjs
 
