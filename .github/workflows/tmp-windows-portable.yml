@@ -72,7 +72,10 @@ jobs:
           pnpm run build:wsl-guest
           pnpm run build:native
           pnpm run verify:computer-native
-          pnpm run build:release:javascript
+          pnpm run build:cli
+          pnpm run build:electron-vite
+          pnpm run verify:built-skills-cli
+          pnpm run build:web-from-renderer:manifest
           node config/scripts/build/mobile-web-app/build-mobile-web-app-bundle.mjs
 
       - name: Package unsigned Windows x64 portable directory
